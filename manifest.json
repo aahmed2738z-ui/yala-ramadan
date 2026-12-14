@@ -1,0 +1,12 @@
+{
+  "background_color": "#ffffff",
+  "dir": "rtl",
+  "display": "standalone",
+  "name": "yala ramadan.github",
+  "orientation": "any",
+  "scope": "/",
+  "short_name": "yala ramadan.github",
+  "start_url": "/",
+  "theme_color": "#ffffff",
+  "description": "متابعة المباريات والجولات والترتيب والهدافين."
+}
