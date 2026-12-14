@@ -16,6 +16,7 @@ const ADMIN = "ahmed@gmail.com";
 const data = { teams: [], players: [], matches: [], settings: [], news: [] };
 let admin = false, offset = 0, editId = null, past = false, leagueTab = 0, roundFilter = "all";
 let playerMode = "add", playerSearch = "", editPlayerId = "";
+let teamMode = "add", teamSearch = "", editTeamId = "";
 
 // مسودة اختيار الفرق لكل نظام قبل التوليد
 const draft = {
@@ -56,6 +57,7 @@ const day = d => d.toLocaleDateString("en-CA");
 const dateOf = m => m.date || (m.createdAt ? day(m.createdAt.toDate?.() || new Date(m.createdAt)) : "");
 const played = m => [m.score1, m.score2].every(v => v !== null && v !== undefined && v !== "");
 const roundText = r => !r ? "" : String(r).startsWith("الجولة") ? String(r) : "الجولة " + r;
+const isGoalEvent = e => !e.type || e.type === "goal";
 
 const sorted = list => [...list].sort((a, b) =>
   (+a.round || 999) - (+b.round || 999) ||
@@ -65,9 +67,11 @@ const sorted = list => [...list].sort((a, b) =>
 
 function stats(pid) {
   const ev = data.matches.flatMap(m => m.events || []);
-  const goals = ev.filter(e => e.playerId === pid).length;
-  const assists = ev.filter(e => e.assistId === pid).length;
-  return { goals, assists, contrib: goals + assists, points: goals * 3 + assists };
+  const goals = ev.filter(e => isGoalEvent(e) && e.playerId === pid).length;
+  const assists = ev.filter(e => isGoalEvent(e) && e.assistId === pid).length;
+  const yellows = ev.filter(e => e.type === "yellow" && e.playerId === pid).length;
+  const reds = ev.filter(e => e.type === "red" && e.playerId === pid).length;
+  return { goals, assists, yellows, reds, contrib: goals + assists, points: goals * 3 + assists };
 }
 
 const table = group => calc(data.matches.filter(m => m.group === group));
@@ -95,7 +99,7 @@ const list = a => sorted(a).map(matchCard).join("") || `<p class="card center">�
 
 const playerRow = p => { const s = stats(p.id); return `<a class="card row" href="#p/${p.id}">
   <span>${img(p.photo)} ${esc(p.name)} (${esc(team(p.teamId).name)})</span>
-  <span>⚽ ${s.goals} 🅰️ ${s.assists}</span></a>`; };
+  <span>⚽ ${s.goals} 🅰️ ${s.assists}${s.yellows ? ` 🟨 ${s.yellows}` : ""}${s.reds ? ` 🟥 ${s.reds}` : ""}</span></a>`; };
 
 function currentDate() { const d = new Date(); d.setDate(d.getDate() + offset); return day(d); }
 
@@ -107,6 +111,58 @@ function setDateByString(dateStr) {
   const picked = new Date(y, m - 1, d);
   offset = Math.round((picked - today) / 86400000);
   render();
+}
+
+// عرض أحداث الماتش في نص الشاشة بالطول
+function renderMatchTimeline(m) {
+  const events = m.events || [];
+  if (!events.length) return `<p class="card center help">لسه مفيش أحداث مسجلة في الماتش</p>`;
+
+  const pName = pid => esc(player(pid)?.name || "لاعب");
+
+  return `<div class="timeline">${events.map((e, i) => {
+    const type = e.type || "goal";
+    const sideClass = e.teamId === m.team1Id ? "left" : e.teamId === m.team2Id ? "right" : "center-ev";
+    const minBadge = e.minute ? `<span class="ev-min">د ${esc(e.minute)}'</span>` : "";
+    const delBtn = admin ? `<button type="button" class="ev-del" data-ungoal="${i}" data-id="${m.id}" title="مسح الحدث">✕</button>` : "";
+
+    if (type === "yellow") {
+      return `<div class="ev-wrap ${sideClass}">
+        <div class="ev-box ev-yellow">
+          <span class="ev-icon">🟨</span>
+          <div class="ev-info">
+            <span class="ev-name">${pName(e.playerId)} ${minBadge}</span>
+            <span class="ev-sub">كارت أصفر • ${esc(team(e.teamId).name)}</span>
+          </div>
+          ${delBtn}
+        </div>
+      </div>`;
+    }
+
+    if (type === "red") {
+      return `<div class="ev-wrap ${sideClass}">
+        <div class="ev-box ev-red">
+          <span class="ev-icon">🟥</span>
+          <div class="ev-info">
+            <span class="ev-name">${pName(e.playerId)} ${minBadge}</span>
+            <span class="ev-sub">كارت أحمر (طرد) • ${esc(team(e.teamId).name)}</span>
+          </div>
+          ${delBtn}
+        </div>
+      </div>`;
+    }
+
+    return `<div class="ev-wrap ${sideClass}">
+      <div class="ev-box ev-goal">
+        <span class="ev-icon">⚽</span>
+        <div class="ev-info">
+          <span class="ev-name">${pName(e.playerId)} ${minBadge}</span>
+          <span class="ev-sub">${e.assistId ? `صناعة: ${pName(e.assistId)}` : `هدف • ${esc(team(e.teamId).name)}`}</span>
+        </div>
+        ${delBtn}
+      </div>
+    </div>`;
+  }).join("")}</div>`;
 }
 
 // استيراد فرق ولعيبة من ملف JSON مرفوع من الجهاز
@@ -470,6 +526,84 @@ function renderLeagueTab() {
 
 const backToAdmin = () => `<div class="row" style="margin-bottom:10px"><a class="btn" href="#admin">⬅️ رجوع للإعدادات</a></div>`;
 
+function renderTeamsManager(field) {
+  const q = teamSearch.trim().toLowerCase();
+  const filteredTeams = data.teams.filter(t => {
+    if (!q) return true;
+    return String(t.name || "").toLowerCase().includes(q)
+      || String(t.coach || "").toLowerCase().includes(q)
+      || String(t.town || "").toLowerCase().includes(q);
+  });
+
+  const selectedT = data.teams.find(t => t.id === editTeamId) || filteredTeams[0] || data.teams[0] || null;
+  if (selectedT && editTeamId !== selectedT.id) {
+    editTeamId = selectedT.id;
+  }
+
+  const modeBar = `<div class="tabs">
+    <button type="button" data-tmode="add" class="${teamMode === "add" ? "on" : ""}">➕ إضافة فريق جديد (${data.teams.length}/32)</button>
+    <button type="button" data-tmode="edit" class="${teamMode === "edit" ? "on" : ""}">✏️ تعديل فريق (${data.teams.length})</button>
+  </div>`;
+
+  const searchBox = `<div class="card">
+    <label>🔍 بحث بالكتابة (اسم الفريق، المدرب، أو المنطقة)
+      <input id="teamSearchInput" type="search" value="${esc(teamSearch)}" placeholder="اكتب اسم الفريق أو المدرب أو المنطقة هنا...">
+    </label>
+  </div>`;
+
+  if (teamMode === "add") {
+    return `${backToAdmin()}
+      <h2>🛡️ إدارة الفرق</h2>
+      ${modeBar}
+      <form id="team" class="card"><h3>إضافة فريق جديد (${data.teams.length}/32)</h3>
+        ${field("اسم الفريق", `<input name="name" required>`)}
+        ${field("لوجو الفريق (اختياري)", `<input name="file" type="file" accept="image/*">`)}
+        ${field("اسم المدرب", `<input name="coach">`)}
+        ${field("سن المدرب", `<input name="coachAge" type="number">`)}
+        ${field("منطقة الفريق", `<input name="town">`)}
+        <button>إضافة الفريق</button>
+      </form>`;
+  }
+
+  return `${backToAdmin()}
+    <h2>🛡️ تعديل بيانات ولوجو فريق</h2>
+    ${modeBar}
+    ${searchBox}
+
+    <div class="card">
+      <h3>نتائج البحث (${filteredTeams.length})</h3>
+      <div style="display:grid;gap:6px;max-height:240px;overflow-y:auto;margin-top:8px">
+        ${filteredTeams.length ? filteredTeams.map(t => {
+          const active = selectedT && selectedT.id === t.id;
+          return `<button type="button" data-pickteam="${t.id}" class="row" style="width:100%;text-align:start;${active ? "background:var(--main);color:var(--bg);font-weight:700" : ""}">
+            <span>${img(t.logo)} ${esc(t.name)} <small style="opacity:.85">${t.coach ? "• " + esc(t.coach) : ""}${t.town ? " (" + esc(t.town) + ")" : ""}</small></span>
+            <span>${active ? "محدد ✓" : "تعديل"}</span>
+          </button>`;
+        }).join("") : `<p class="help center">مفيش فريق مطابق للبحث</p>`}
+      </div>
+    </div>
+
+    ${selectedT ? `<form id="editTeamForm" data-tid="${selectedT.id}" class="card">
+      <div class="row" style="margin-bottom:4px">
+        <h3>تعديل: ${esc(selectedT.name)}</h3>
+        ${selectedT.logo ? img(selectedT.logo, "big") : ""}
+      </div>
+      ${field("اسم الفريق", `<input name="name" value="${esc(selectedT.name)}" required>`)}
+      ${field("تغيير أو إضافة لوجو الفريق", `<input name="file" type="file" accept="image/*">`)}
+      <label style="display:flex;align-items:center;gap:8px;font-weight:400">
+        <input type="checkbox" name="removeLogo" style="width:auto">
+        <span>إزالة اللوجو الحالي</span>
+      </label>
+      ${field("اسم المدرب", `<input name="coach" value="${esc(selectedT.coach ?? "")}">`)}
+      ${field("سن المدرب", `<input name="coachAge" type="number" value="${esc(selectedT.coachAge ?? "")}">`)}
+      ${field("منطقة الفريق", `<input name="town" value="${esc(selectedT.town ?? "")}">`)}
+      <div class="row">
+        <button>حفظ التعديلات</button>
+        <button type="button" data-del="teams/${selectedT.id}" style="border-color:#ef4444;color:#ef4444">حذف الفريق</button>
+      </div>
+    </form>` : `<p class="card center">اختار فريق من البحث عشان تعدل بياناته ولوجوه</p>`}`;
+}
+
 function renderPlayersManager(opts, field) {
   const q = playerSearch.trim().toLowerCase();
   const filteredPlayers = data.players.filter(p => {
@@ -587,11 +721,9 @@ const pages = {
   m: id => {
     const m = data.matches.find(x => x.id === id);
     if (!m) return "الماتش مش موجود";
-    const name = pid => esc(player(pid)?.name || "لاعب");
     return `${matchCard(m)}<div class="card"><p>البطولة: ${esc(leagueTitle())}</p><p>الحكم: ${esc(m.referee) || "لم يحدد"}</p></div>
-      <h3>الأهداف</h3>${(m.events || []).map((e, i) => `<div class="card row">
-      <span>⚽ ${name(e.playerId)} (${esc(team(e.teamId).name)}) ${e.minute ? "د " + esc(e.minute) : ""} ${e.assistId ? "| صناعة " + name(e.assistId) : ""}</span>
-      ${admin ? `<button data-ungoal="${i}" data-id="${m.id}">مسح</button>` : ""}</div>`).join("") || "<p>مفيش</p>"}
+      <h3>أحداث الماتش</h3>
+      ${renderMatchTimeline(m)}
       ${admin ? goalForm(m) + `<div class="row"><button data-edit="${m.id}">تعديل الماتش</button> <button data-del="matches/${m.id}">حذف الماتش</button></div>` : ""}`;
   },
 
@@ -616,8 +748,8 @@ const pages = {
     const s = stats(id);
     return `<div class="center">${img(p.photo, "big")}<h2>${esc(p.name)}</h2><p>${esc(p.position)} | <a href="#t/${p.teamId}">${esc(team(p.teamId).name)}</a></p>
       <p>السن: ${esc(p.age) || "غير محدد"} | منين: ${esc(p.town) || "غير محدد"}</p></div>
-      <p class="card center">أهداف ${s.goals} | أسيست ${s.assists} | مساهمات ${s.contrib}</p>
-      <h3>ماتشات سجل أو صنع فيها</h3>${list(data.matches.filter(m => (m.events || []).some(e => e.playerId === id || e.assistId === id)))}
+      <p class="card center">أهداف ${s.goals} | أسيست ${s.assists} | مساهمات ${s.contrib}${s.yellows ? ` | أصفر ${s.yellows}` : ""}${s.reds ? ` | أحمر ${s.reds}` : ""}</p>
+      <h3>ماتشات شارك بأحداث فيها</h3>${list(data.matches.filter(m => (m.events || []).some(e => e.playerId === id || e.assistId === id)))}
       ${admin ? infoForm("players", p, id, [["age", "السن"], ["town", "منين"]]) + `<button data-del="players/${id}">حذف اللاعب</button>` : ""}`;
   },
 
@@ -645,11 +777,7 @@ const pages = {
     }
 
     if (sub === "teams") {
-      return `${backToAdmin()}
-        <h2>🛡️ إدارة الفرق</h2>
-        <form id="team" class="card"><h3>ضيف فريق (${data.teams.length}/32)</h3>
-          ${field("اسم الفريق", `<input name="name" required>`)}${field("لوجو الفريق", `<input name="file" type="file" accept="image/*" required>`)}${field("اسم المدرب", `<input name="coach">`)}${field("سن المدرب", `<input name="coachAge" type="number">`)}${field("منطقة الفريق", `<input name="town">`)}<button>ضيف الفريق</button></form>
-        <h3>الفرق الحالية</h3>${data.teams.map(t => `<div class="card row"><a href="#t/${t.id}">${img(t.logo)} ${esc(t.name)}</a><button data-del="teams/${t.id}">حذف</button></div>`).join("") || `<p class="card center">مفيش فرق</p>`}`;
+      return renderTeamsManager(field);
     }
 
     if (sub === "players") {
@@ -719,12 +847,19 @@ const infoForm = (col, item, id, fields) => `<form id="info" data-path="${col}/$
 
 function goalForm(m) {
   const squad = data.players.filter(p => [m.team1Id, m.team2Id].includes(p.teamId));
-  if (!squad.length) return `<p class="card">عشان تسجل جول، ضيف لعيبة الفريقين الأول من صفحة الأدمن.</p>`;
+  if (!squad.length) return `<p class="card">عشان تسجل حدث أو جول، ضيف لعيبة الفريقين الأول من صفحة الأدمن.</p>`;
   const opts = squad.map(p => `<option value="${p.id}">${esc(p.name)} (${esc(team(p.teamId).name)})</option>`).join("");
-  return `<form id="goal" data-id="${m.id}" class="card"><h3>سجل جول</h3>
-    <label>مين جاب الجول<select name="playerId" required><option value="">اختار اللاعب</option>${opts}</select></label>
-    <label>مين صنعه<select name="assistId"><option value="">محدش</option>${opts}</select></label>
-    <label>الدقيقة (مش لازم)<input name="minute" type="number" min="1"></label><button>ضيف الجول</button></form>`;
+  return `<form id="goal" data-id="${m.id}" class="card"><h3>تسجيل حدث في الماتش</h3>
+    <label>نوع الحدث
+      <select name="type">
+        <option value="goal">⚽ هدف</option>
+        <option value="yellow">🟨 كارت أصفر</option>
+        <option value="red">🟥 كارت أحمر (طرد)</option>
+      </select>
+    </label>
+    <label>اللاعب<select name="playerId" required><option value="">اختار اللاعب</option>${opts}</select></label>
+    <label>مين صنعه (للأهداف فقط)<select name="assistId"><option value="">محدش</option>${opts}</select></label>
+    <label>الدقيقة (مش لازم)<input name="minute" type="number" min="1"></label><button>إضافة الحدث</button></form>`;
 }
 
 const score = (m, teamId, n) => ({
@@ -767,6 +902,23 @@ document.addEventListener("submit", async e => {
       delete v.file;
       await addDoc(collection(db, f.id + "s"), { ...v, [f.id === "team" ? "logo" : "photo"]: image, createdAt: serverTimestamp() });
     }
+    else if (f.id === "editTeamForm") {
+      const tid = f.dataset.tid;
+      const currentT = data.teams.find(t => t.id === tid);
+      let logoVal = currentT?.logo || "";
+      if (v.removeLogo) logoVal = "";
+      else if (v.file?.size) logoVal = await compress(v.file);
+      delete v.file;
+      delete v.removeLogo;
+      await updateDoc(doc(db, "teams", tid), {
+        name: v.name,
+        coach: v.coach || "",
+        coachAge: v.coachAge || "",
+        town: v.town || "",
+        logo: logoVal
+      });
+      alert("تم تحديث بيانات الفريق بنجاح");
+    }
     else if (f.id === "editPlayerForm") {
       const pid = f.dataset.pid;
       const currentP = player(pid);
@@ -802,15 +954,25 @@ document.addEventListener("submit", async e => {
     else if (f.id === "goal") {
       const m = data.matches.find(x => x.id === f.dataset.id);
       if (!m) return;
-      if (v.assistId && v.playerId === v.assistId) { alert("اللاعب مينفعش يصنع لنفسه"); return; }
-      const scorer = player(v.playerId);
-      if (!scorer) return;
+      const evType = v.type || "goal";
+      const actor = player(v.playerId);
+      if (!actor) return;
+      const cleanAssist = evType === "goal" ? (v.assistId || "") : "";
+      if (cleanAssist && v.playerId === cleanAssist) { alert("اللاعب مينفعش يصنع لنفسه"); return; }
+      const newEvent = {
+        type: evType,
+        playerId: v.playerId,
+        assistId: cleanAssist,
+        minute: v.minute || "",
+        teamId: actor.teamId
+      };
+      const nextScore = evType === "goal" ? score(m, actor.teamId, 1) : {};
       await updateDoc(doc(db, "matches", m.id), {
-        events: [...(m.events || []), { ...v, teamId: scorer.teamId }],
-        ...score(m, scorer.teamId, 1)
+        events: [...(m.events || []), newEvent],
+        ...nextScore
       });
     }
-    if (f.id !== "editPlayerForm") f.reset();
+    if (f.id !== "editPlayerForm" && f.id !== "editTeamForm") f.reset();
     document.activeElement?.blur();
     render();
   } catch (err) { alert("حصلت مشكلة: " + err.message); }
@@ -818,7 +980,17 @@ document.addEventListener("submit", async e => {
 });
 
 document.addEventListener("input", e => {
-  if (e.target.id === "playerSearchInput") {
+  if (e.target.id === "teamSearchInput") {
+    teamSearch = e.target.value;
+    render();
+    const inp = $("#teamSearchInput");
+    if (inp) {
+      inp.focus();
+      const len = inp.value.length;
+      inp.setSelectionRange(len, len);
+    }
+  }
+  else if (e.target.id === "playerSearchInput") {
     playerSearch = e.target.value;
     render();
     const inp = $("#playerSearchInput");
@@ -837,6 +1009,8 @@ document.addEventListener("click", async e => {
   if (!b) return;
   const d = b.dataset;
   try {
+    if (d.tmode) { teamMode = d.tmode; render(); return; }
+    if (d.pickteam) { editTeamId = d.pickteam; render(); return; }
     if (d.pmode) { playerMode = d.pmode; render(); return; }
     if (d.pickplayer) { editPlayerId = d.pickplayer; render(); return; }
     if (d.ltab !== undefined) { leagueTab = +d.ltab; render(); }
@@ -894,9 +1068,10 @@ document.addEventListener("click", async e => {
       const idx = +d.ungoal;
       const ev = m?.events?.[idx];
       if (!m || !ev) return;
+      const nextScore = isGoalEvent(ev) ? score(m, ev.teamId, -1) : {};
       await updateDoc(doc(db, "matches", m.id), {
         events: m.events.filter((_, i) => i !== idx),
-        ...score(m, ev.teamId, -1)
+        ...nextScore
       });
     }
     if (d.del && confirm("متأكد من الحذف؟")) {
@@ -907,6 +1082,7 @@ document.addEventListener("click", async e => {
       }
       await deleteDoc(doc(db, col, id));
       if (col === "players" && editPlayerId === id) editPlayerId = "";
+      if (col === "teams" && editTeamId === id) editTeamId = "";
     }
   } catch (err) { alert("حصلت مشكلة: " + err.message); }
 });
