@@ -98,6 +98,16 @@ const playerRow = p => { const s = stats(p.id); return `<a class="card row" href
 
 function currentDate() { const d = new Date(); d.setDate(d.getDate() + offset); return day(d); }
 
+function setDateByString(dateStr) {
+  if (!dateStr) return;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const picked = new Date(y, m - 1, d);
+  offset = Math.round((picked - today) / 86400000);
+  render();
+}
+
 function teamSelect(selectedVal, usedIds, attrs) {
   const available = data.teams.filter(t => t.id === selectedVal || !usedIds.has(t.id));
   return `<select ${attrs}>
@@ -236,14 +246,10 @@ async function generateMatchesForFormat() {
 
 // صفحة تنظيم الجولات (زي يلا شوت)
 function renderRoundBuilder() {
-  // الماتشات المتاحة للتوزيع: اللي لسه ملهاش جولة رقمية أو لسه متسكنتش
   const unassigned = data.matches.filter(m => !m.round || isNaN(+m.round));
-
-  // الماتشات والفرق المختارة حالياً في الجولة دي
   const chosenMatchIds = new Set(roundDraft.slots.map(s => s.matchId).filter(Boolean));
   const busyTeams = new Set();
 
-  // الفرق اللي بتلعب في الماتشات المختارة في المسودة الحالية أو مسجلة مسبقاً في نفس رقم الجولة
   data.matches.filter(m => String(m.round) === String(roundDraft.roundNum)).forEach(m => {
     busyTeams.add(m.team1Id);
     busyTeams.add(m.team2Id);
@@ -269,9 +275,6 @@ function renderRoundBuilder() {
 
       <div style="display:grid;gap:8px;margin:12px 0">
         ${roundDraft.slots.map((slot, idx) => {
-          const currentM = data.matches.find(x => x.id === slot.matchId);
-          // الماتشات المسموح اختيارها في الخانة دي:
-          // إما الماتش المختار حالياً في الخانة دي، أو ماتش غير مختار في خانة تانية وفريقاه مش مشغولين في نفس الجولة
           const options = unassigned.filter(m => {
             if (m.id === slot.matchId) return true;
             if (chosenMatchIds.has(m.id)) return false;
@@ -321,7 +324,6 @@ async function saveRoundSlots() {
   }
   await batch.commit();
   alert(`تم حفظ ${validSlots.length} ماتش في الجولة ${roundDraft.roundNum} بتاريخ ${roundDraft.date}!`);
-  // تجهيز المسودة للجولة اللي بعدها تلقائياً
   roundDraft.roundNum = String((+roundDraft.roundNum || 1) + 1);
   const nextD = new Date(roundDraft.date);
   nextD.setDate(nextD.getDate() + 1);
@@ -403,12 +405,22 @@ function renderLeagueTab() {
   }
 }
 
-const backToAdmin = () => `<div class="row" style="margin-bottom:10px"><a class="btn" href="#admin">⬅️ رجوع لصفحة الأدمن</a></div>`;
+const backToAdmin = () => `<div class="row" style="margin-bottom:10px"><a class="btn" href="#admin">⬅️ رجوع للإعدادات</a></div>`;
 
 const pages = {
-  "": () => `<div class="days">${[[-1, "أمس"], [0, "النهارده"], [1, "بكرة"]].map(([n, t]) =>
+  "": () => `<div class="cal-bar">
+      <div class="cal-picker">
+        <span>📅</span>
+        <input id="topCal" type="date" value="${currentDate()}" aria-label="اختار التاريخ">
+      </div>
+      <div class="row" style="margin:0;gap:4px">
+        <button data-step="-1" title="اليوم السابق">◀</button>
+        <button data-day="0" class="${offset === 0 ? "on" : ""}" style="${offset === 0 ? "background:var(--main);color:var(--bg);font-weight:700" : ""}">النهارده</button>
+        <button data-step="1" title="اليوم التالي">▶</button>
+      </div>
+    </div>
+    <div class="days">${[[-1, "أمس"], [0, "النهارده"], [1, "بكرة"]].map(([n, t]) =>
       `<button data-day="${n}" class="${offset === n ? "on" : ""}">${t}</button>`).join("")}</div>
-    <div class="row"><button data-step="-1">السابق</button><b>${currentDate()}</b><button data-step="1">التالي</button></div>
     ${list(data.matches.filter(m => dateOf(m) === currentDate()))}`,
 
   leagues: () => `<h2>🏆 الدوريات والبطولات</h2>
@@ -464,7 +476,8 @@ const pages = {
   },
 
   admin: sub => {
-    if (!admin) return `<form id="login" class="card"><input name="email" type="email" placeholder="الإيميل" required>
+    if (!admin) return `<form id="login" class="card"><h3>تسجيل الدخول</h3>
+      <input name="email" type="email" placeholder="الإيميل" required>
       <input name="pass" type="password" placeholder="الباسورد" required><button>دخول</button></form>`;
 
     const opts = sel => `<option value="">اختار الفريق</option>` + data.teams.map(t => `<option value="${t.id}" ${t.id === sel ? "selected" : ""}>${esc(t.name)}</option>`).join("");
@@ -646,7 +659,7 @@ document.addEventListener("click", async e => {
     if (d.ltab !== undefined) { leagueTab = +d.ltab; render(); }
     if (d.rfilter !== undefined) { roundFilter = d.rfilter; render(); }
     if (d.past) { past = d.past === "1"; render(); }
-    if (d.day) { offset = +d.day; render(); }
+    if (d.day !== undefined) { offset = +d.day; render(); }
     if (d.step) { offset += +d.step; render(); }
     if (d.addslot) {
       if (d.addslot === "league" || d.addslot === "ucl") draft[d.addslot].push("");
@@ -665,7 +678,10 @@ document.addEventListener("click", async e => {
       b.disabled = true;
       try { await generateMatchesForFormat(); } finally { b.disabled = false; }
     }
-    if (b.id === "logout") await signOut(auth);
+    if (b.id === "logout") {
+      await signOut(auth);
+      location.hash = "";
+    }
     if (b.id === "wipeMatches" && confirm("هتمسح كل الماتشات نهائياً (الفرق واللعيبة هيفضلوا). متأكد؟")) {
       b.disabled = true;
       try {
@@ -713,6 +729,10 @@ document.addEventListener("click", async e => {
 
 document.addEventListener("change", async e => {
   const el = e.target;
+  if (el.id === "topCal") {
+    setDateByString(el.value);
+    return;
+  }
   if (el.id === "format") {
     try { await setDoc(doc(db, "settings", "main"), { format: el.value }, { merge: true }); el.blur(); render(); }
     catch (err) { alert("حصلت مشكلة: " + err.message); }
