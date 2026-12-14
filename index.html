@@ -1,29 +1,38 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>دورة رمضان</title>
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>يلا رمضان</title>
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="يلا رمضان">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <a href="#" class="brand">🌙 دورة رمضان</a>
-  <select id="theme" aria-label="الثيم">
-    <option value="auto">تلقائي</option><option value="night">ليلي</option><option value="day">نهاري</option>
-    <option value="sunset">غروب</option><option value="ramadan">رمضاني</option><option value="sport">رياضي</option>
-  </select>
-  <a href="#admin" id="settingsBtn" class="btn" title="الإعدادات" aria-label="الإعدادات">⚙️</a>
-</header>
+  <header>
+    <a class="brand" href="#">يلا رمضان</a>
+    <select id="theme" aria-label="المظهر">
+      <option value="auto">تلقائي</option>
+      <option value="day">نهاري</option>
+      <option value="sunset">غروب</option>
+      <option value="night">ليلي</option>
+      <option value="ramadan">رمضاني</option>
+      <option value="sport">رياضي</option>
+    </select>
+    <a class="btn" href="#admin">الأدمن</a>
+  </header>
 
-<main id="app">بيحمّل…</main>
+  <main id="app"></main>
 
-<nav class="bottom-nav">
-  <a href="#" data-nav="matches">⚽ المباريات</a>
-  <a href="#leagues" data-nav="leagues">🏆 الدوريات</a>
-</nav>
+  <nav class="bottom-nav" aria-label="التنقل الرئيسي">
+    <a href="#" data-nav="matches">المباريات</a>
+    <a href="#leagues" data-nav="leagues">الدوريات</a>
+  </nav>
 
-<script type="module" src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
