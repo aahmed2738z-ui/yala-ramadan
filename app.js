@@ -108,6 +108,69 @@ function setDateByString(dateStr) {
   render();
 }
 
+// استيراد فرق ولعيبة من ملف JSON مرفوع من الجهاز
+async function importDataFromJsonFile(file) {
+  if (!file) return;
+  const text = await file.text();
+  const parsed = JSON.parse(text);
+  const teamsArr = Array.isArray(parsed) ? parsed : (parsed.teams || []);
+  const playersArr = Array.isArray(parsed) ? [] : (parsed.players || []);
+
+  if (!teamsArr.length && !playersArr.length) {
+    alert("الملف فاضي أو صيغته غير صحيحة");
+    return;
+  }
+
+  if (!confirm(`سيتم استيراد ${teamsArr.length} فريق و ${playersArr.length} لاعب إلى قاعدة البيانات. متأكد؟`)) {
+    return;
+  }
+
+  const batch = writeBatch(db);
+  const nameToTeamId = new Map();
+
+  // ربط الفرق الحالية أولاً بالاسم لتفادي التكرار أو ربط اللعيبة بفرق موجودة
+  for (const existing of data.teams) {
+    if (existing.name) nameToTeamId.set(existing.name.trim(), existing.id);
+  }
+
+  for (const t of teamsArr) {
+    const cleanName = String(t.name || "").trim();
+    if (!cleanName) continue;
+    if (nameToTeamId.has(cleanName)) continue;
+    const ref = doc(collection(db, "teams"));
+    batch.set(ref, {
+      name: cleanName,
+      logo: t.logo || "",
+      coach: t.coach || "",
+      coachAge: t.coachAge ? String(t.coachAge) : "",
+      town: t.town || "",
+      createdAt: serverTimestamp()
+    });
+    nameToTeamId.set(cleanName, ref.id);
+  }
+
+  for (const p of playersArr) {
+    const cleanPName = String(p.name || "").trim();
+    if (!cleanPName) continue;
+    const resolvedTeamId = p.teamId || nameToTeamId.get(String(p.teamName || p.team || "").trim()) || "";
+    if (!resolvedTeamId) continue;
+    const pref = doc(collection(db, "players"));
+    batch.set(pref, {
+      name: cleanPName,
+      teamId: resolvedTeamId,
+      position: p.position || "وسط",
+      photo: p.photo || "",
+      age: p.age ? String(p.age) : "",
+      town: p.town || "",
+      createdAt: serverTimestamp()
+    });
+  }
+
+  await batch.commit();
+  alert("تم استيراد الفرق واللعيبة بنجاح!");
+  render();
+}
+
 function teamSelect(selectedVal, usedIds, attrs) {
   const available = data.teams.filter(t => t.id === selectedVal || !usedIds.has(t.id));
   return `<select ${attrs}>
@@ -550,6 +613,14 @@ const pages = {
     </div>
 
     <div class="card">
+      <h3>📂 استيراد فرق ولاعيبة من ملف</h3>
+      <p class="help">ارفع ملف JSON يحتوي على الفرق واللعيبة عشان يتضافوا تلقائياً لقاعدة البيانات.</p>
+      <label style="margin-top:8px">اختار ملف البيانات (JSON)
+        <input id="importJsonFile" type="file" accept=".json,application/json">
+      </label>
+    </div>
+
+    <div class="card">
       <h3>إعدادات البطولة المنفصلة</h3>
       <p class="help">اختار القسم اللي عايز تظبطه في صفحة مستقلة:</p>
       <div style="display:grid;gap:8px;margin-top:10px">
@@ -729,6 +800,12 @@ document.addEventListener("click", async e => {
 
 document.addEventListener("change", async e => {
   const el = e.target;
+  if (el.id === "importJsonFile") {
+    try { await importDataFromJsonFile(el.files?.[0]); }
+    catch (err) { alert("حصلت مشكلة في قراءة الملف: " + err.message); }
+    finally { el.value = ""; }
+    return;
+  }
   if (el.id === "topCal") {
     setDateByString(el.value);
     return;
