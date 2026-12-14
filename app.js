@@ -15,6 +15,7 @@ const ADMIN = "ahmed@gmail.com";
 
 const data = { teams: [], players: [], matches: [], settings: [], news: [] };
 let admin = false, offset = 0, editId = null, past = false, leagueTab = 0, roundFilter = "all";
+let playerMode = "add", playerSearch = "", editPlayerId = "";
 
 // مسودة اختيار الفرق لكل نظام قبل التوليد
 const draft = {
@@ -128,7 +129,6 @@ async function importDataFromJsonFile(file) {
   const batch = writeBatch(db);
   const nameToTeamId = new Map();
 
-  // ربط الفرق الحالية أولاً بالاسم لتفادي التكرار أو ربط اللعيبة بفرق موجودة
   for (const existing of data.teams) {
     if (existing.name) nameToTeamId.set(existing.name.trim(), existing.id);
   }
@@ -470,6 +470,89 @@ function renderLeagueTab() {
 
 const backToAdmin = () => `<div class="row" style="margin-bottom:10px"><a class="btn" href="#admin">⬅️ رجوع للإعدادات</a></div>`;
 
+function renderPlayersManager(opts, field) {
+  const q = playerSearch.trim().toLowerCase();
+  const filteredPlayers = data.players.filter(p => {
+    if (!q) return true;
+    const tName = team(p.teamId).name.toLowerCase();
+    return String(p.name || "").toLowerCase().includes(q)
+      || tName.includes(q)
+      || String(p.position || "").toLowerCase().includes(q);
+  });
+
+  const selectedP = player(editPlayerId) || filteredPlayers[0] || data.players[0] || null;
+  if (selectedP && editPlayerId !== selectedP.id) {
+    editPlayerId = selectedP.id;
+  }
+
+  const modeBar = `<div class="tabs">
+    <button type="button" data-pmode="add" class="${playerMode === "add" ? "on" : ""}">➕ إضافة لاعب جديد</button>
+    <button type="button" data-pmode="edit" class="${playerMode === "edit" ? "on" : ""}">✏️ تعديل لاعب (${data.players.length})</button>
+  </div>`;
+
+  const searchBox = `<div class="card">
+    <label>🔍 بحث بالكتابة (اسم اللاعب، الفريق، أو المركز)
+      <input id="playerSearchInput" type="search" value="${esc(playerSearch)}" placeholder="اكتب اسم اللاعب أو الفريق هنا...">
+    </label>
+  </div>`;
+
+  if (playerMode === "add") {
+    return `${backToAdmin()}
+      <h2>👟 إدارة اللعيبة</h2>
+      ${modeBar}
+      <form id="player" class="card"><h3>إضافة لاعب جديد</h3>
+        ${field("اسم اللاعب", `<input name="name" required>`)}
+        ${field("الفريق", `<select name="teamId" required>${opts()}</select>`)}
+        ${field("المركز", `<select name="position"><option>حارس</option><option>دفاع</option><option>وسط</option><option>هجوم</option></select>`)}
+        ${field("صورة اللاعب (اختياري)", `<input name="file" type="file" accept="image/*">`)}
+        ${field("السن", `<input name="age" type="number">`)}
+        ${field("المنطقة", `<input name="town">`)}
+        <button>إضافة اللاعب</button>
+      </form>`;
+  }
+
+  return `${backToAdmin()}
+    <h2>👟 تعديل بيانات وصورة لاعب</h2>
+    ${modeBar}
+    ${searchBox}
+
+    <div class="card">
+      <h3>نتائج البحث (${filteredPlayers.length})</h3>
+      <div style="display:grid;gap:6px;max-height:240px;overflow-y:auto;margin-top:8px">
+        ${filteredPlayers.length ? filteredPlayers.map(p => {
+          const active = selectedP && selectedP.id === p.id;
+          return `<button type="button" data-pickplayer="${p.id}" class="row" style="width:100%;text-align:start;${active ? "background:var(--main);color:var(--bg);font-weight:700" : ""}">
+            <span>${img(p.photo)} ${esc(p.name)} <small style="opacity:.85">(${esc(team(p.teamId).name)} • ${esc(p.position || "")})</small></span>
+            <span>${active ? "محدد ✓" : "تعديل"}</span>
+          </button>`;
+        }).join("") : `<p class="help center">مفيش لاعب مطابق للبحث</p>`}
+      </div>
+    </div>
+
+    ${selectedP ? `<form id="editPlayerForm" data-pid="${selectedP.id}" class="card">
+      <div class="row" style="margin-bottom:4px">
+        <h3>تعديل: ${esc(selectedP.name)}</h3>
+        ${selectedP.photo ? img(selectedP.photo, "big") : ""}
+      </div>
+      ${field("اسم اللاعب", `<input name="name" value="${esc(selectedP.name)}" required>`)}
+      ${field("الفريق", `<select name="teamId" required>${opts(selectedP.teamId)}</select>`)}
+      ${field("المركز", `<select name="position">
+        ${["حارس", "دفاع", "وسط", "هجوم"].map(pos => `<option ${selectedP.position === pos ? "selected" : ""}>${pos}</option>`).join("")}
+      </select>`)}
+      ${field("تغيير أو إضافة صورة اللاعب", `<input name="file" type="file" accept="image/*">`)}
+      <label style="display:flex;align-items:center;gap:8px;font-weight:400">
+        <input type="checkbox" name="removePhoto" style="width:auto">
+        <span>إزالة الصورة الحالية</span>
+      </label>
+      ${field("السن", `<input name="age" type="number" value="${esc(selectedP.age ?? "")}">`)}
+      ${field("المنطقة", `<input name="town" value="${esc(selectedP.town ?? "")}">`)}
+      <div class="row">
+        <button>حفظ التعديلات</button>
+        <button type="button" data-del="players/${selectedP.id}" style="border-color:#ef4444;color:#ef4444">حذف اللاعب</button>
+      </div>
+    </form>` : `<p class="card center">اختار لاعب من البحث عشان تعدل بياناته وصورته</p>`}`;
+}
+
 const pages = {
   "": () => `<div class="cal-bar">
       <div class="cal-picker">
@@ -570,11 +653,7 @@ const pages = {
     }
 
     if (sub === "players") {
-      return `${backToAdmin()}
-        <h2>👟 إدارة اللعيبة</h2>
-        <form id="player" class="card"><h3>ضيف لاعب</h3>
-          ${field("اسم اللاعب", `<input name="name" required>`)}${field("بيلعب في فريق إيه", `<select name="teamId" required>${opts()}</select>`)}
-          ${field("مركزه", `<select name="position"><option>حارس</option><option>دفاع</option><option>وسط</option><option>هجوم</option></select>`)}${field("صورته (مش لازم)", `<input name="file" type="file" accept="image/*">`)}${field("سنه", `<input name="age" type="number">`)}${field("منين", `<input name="town">`)}<button>ضيف اللاعب</button></form>`;
+      return renderPlayersManager(opts, field);
     }
 
     if (sub === "matches") {
@@ -688,6 +767,24 @@ document.addEventListener("submit", async e => {
       delete v.file;
       await addDoc(collection(db, f.id + "s"), { ...v, [f.id === "team" ? "logo" : "photo"]: image, createdAt: serverTimestamp() });
     }
+    else if (f.id === "editPlayerForm") {
+      const pid = f.dataset.pid;
+      const currentP = player(pid);
+      let photoVal = currentP?.photo || "";
+      if (v.removePhoto) photoVal = "";
+      else if (v.file?.size) photoVal = await compress(v.file);
+      delete v.file;
+      delete v.removePhoto;
+      await updateDoc(doc(db, "players", pid), {
+        name: v.name,
+        teamId: v.teamId,
+        position: v.position,
+        age: v.age || "",
+        town: v.town || "",
+        photo: photoVal
+      });
+      alert("تم تحديث بيانات اللاعب بنجاح");
+    }
     else if (f.id === "newsForm") {
       const image = v.file?.size ? await compress(v.file, 600) : "";
       delete v.file;
@@ -713,11 +810,24 @@ document.addEventListener("submit", async e => {
         ...score(m, scorer.teamId, 1)
       });
     }
-    f.reset();
+    if (f.id !== "editPlayerForm") f.reset();
     document.activeElement?.blur();
     render();
   } catch (err) { alert("حصلت مشكلة: " + err.message); }
   finally { btn.disabled = false; }
+});
+
+document.addEventListener("input", e => {
+  if (e.target.id === "playerSearchInput") {
+    playerSearch = e.target.value;
+    render();
+    const inp = $("#playerSearchInput");
+    if (inp) {
+      inp.focus();
+      const len = inp.value.length;
+      inp.setSelectionRange(len, len);
+    }
+  }
 });
 
 document.addEventListener("click", async e => {
@@ -727,6 +837,8 @@ document.addEventListener("click", async e => {
   if (!b) return;
   const d = b.dataset;
   try {
+    if (d.pmode) { playerMode = d.pmode; render(); return; }
+    if (d.pickplayer) { editPlayerId = d.pickplayer; render(); return; }
     if (d.ltab !== undefined) { leagueTab = +d.ltab; render(); }
     if (d.rfilter !== undefined) { roundFilter = d.rfilter; render(); }
     if (d.past) { past = d.past === "1"; render(); }
@@ -794,6 +906,7 @@ document.addEventListener("click", async e => {
         return;
       }
       await deleteDoc(doc(db, col, id));
+      if (col === "players" && editPlayerId === id) editPlayerId = "";
     }
   } catch (err) { alert("حصلت مشكلة: " + err.message); }
 });
